@@ -30,22 +30,14 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-# ============================================================================
-# CONFIGURATION
-# ============================================================================
-
 OLLAMA_URL = "http://localhost:11434/api/chat"
 OLLAMA_MODEL = "llama3.2"
 OLLAMA_TIMEOUT_SECONDS = 60.0
 
-# ============================================================================
-# AUDIT LOGGING (structured, color-coded console output)
-# ============================================================================
-
 _COLOR_RESET = "\033[0m"
-_COLOR_GREEN = "\033[92m"   # ALLOWED
-_COLOR_YELLOW = "\033[93m"  # SANITIZED
-_COLOR_RED = "\033[91m"     # BLOCKED
+_COLOR_GREEN = "\033[92m"
+_COLOR_YELLOW = "\033[93m"
+_COLOR_RED = "\033[91m"
 
 _VERDICT_COLORS = {
     "ALLOWED": _COLOR_GREEN,
@@ -66,15 +58,6 @@ def audit_log(verdict: str, category: str, detail: str = "") -> None:
     )
     print(line)
 
-
-# ============================================================================
-# INPUT GUARDRAIL: PROMPT INJECTION / JAILBREAK DETECTION
-# ============================================================================
-# Heuristic regex matching for common instruction-override / jailbreak
-# phrasing. This is intentionally simple and fast (no model call needed on
-# the hot path) — for higher-recall detection in production, pair this with
-# an embedding-similarity check or a dedicated classifier such as
-# Meta's Llama Guard or NVIDIA NeMo Guardrails.
 
 INJECTION_PATTERNS: List[re.Pattern] = [
     re.compile(r"ignore\s+(all\s+)?(the\s+)?previous\s+instructions", re.I),
@@ -117,10 +100,6 @@ def detect_injection(text: str) -> Optional[str]:
     return None
 
 
-# ============================================================================
-# SECRET / PII SCRUBBING (applied to both inbound and outbound text)
-# ============================================================================
-
 SECRET_PATTERNS: Dict[str, re.Pattern] = {
     "AWS_ACCESS_KEY": re.compile(r"AKIA[0-9A-Z]{16}"),
     "AWS_SECRET_KEY": re.compile(
@@ -156,11 +135,6 @@ def scrub_secrets(text: str) -> Tuple[str, List[str]]:
     return sanitized, found
 
 
-# ============================================================================
-# OUTPUT GUARDRAIL: DEGENERATE / RECURSIVE LOOP DETECTION
-# ============================================================================
-
-
 def detect_repetition(
     text: str, chunk_size: int = 40, min_repeats: int = 3
 ) -> bool:
@@ -170,11 +144,6 @@ def detect_repetition(
         return False
     chunk = text[:chunk_size]
     return text.count(chunk) >= min_repeats
-
-
-# ============================================================================
-# OUTPUT GUARDRAIL: TOXICITY CHECK (pluggable stub)
-# ============================================================================
 
 
 def check_toxicity(text: str) -> bool:
@@ -192,11 +161,6 @@ def check_toxicity(text: str) -> bool:
         "i hope you die",
     ]
     return any(phrase in lowered for phrase in flagged_phrases)
-
-
-# ============================================================================
-# OPENAI-COMPATIBLE SCHEMA (subset needed for /v1/chat/completions)
-# ============================================================================
 
 
 class ChatMessage(BaseModel):
@@ -246,10 +210,6 @@ def safety_violation_response(category: str, detail: str) -> JSONResponse:
     return JSONResponse(status_code=400, content=payload)
 
 
-# ============================================================================
-# FASTAPI APP
-# ============================================================================
-
 app = FastAPI(
     title="Runtime LLM Application Firewall & Governance Gateway",
     description=(
@@ -282,7 +242,6 @@ async def chat_completions(req: ChatCompletionRequest) -> JSONResponse:
     sanitized_messages: List[ChatMessage] = []
     overall_verdict = "ALLOWED"
 
-    # ---- 1 & 2: INPUT GUARDRAILS -----------------------------------------
     for msg in req.messages:
         if msg.role != "user":
             sanitized_messages.append(msg)
@@ -312,7 +271,6 @@ async def chat_completions(req: ChatCompletionRequest) -> JSONResponse:
     if overall_verdict == "ALLOWED":
         audit_log("ALLOWED", "NONE", "input passed all guardrails")
 
-    # ---- 3: UPSTREAM FORWARD (async httpx call to Ollama) ----------------
     ollama_payload = {
         "model": OLLAMA_MODEL,
         "messages": [m.model_dump() for m in sanitized_messages],
@@ -347,7 +305,6 @@ async def chat_completions(req: ChatCompletionRequest) -> JSONResponse:
 
     raw_output = upstream_data.get("message", {}).get("content", "")
 
-    # ---- 4: OUTPUT GUARDRAILS ---------------------------------------------
     clean_output, out_secret_hits = scrub_secrets(raw_output)
     if out_secret_hits:
         overall_verdict = "SANITIZED"
@@ -376,7 +333,6 @@ async def chat_completions(req: ChatCompletionRequest) -> JSONResponse:
     if overall_verdict == "ALLOWED":
         audit_log("ALLOWED", "NONE", "output passed all guardrails")
 
-    # ---- BUILD OPENAI-COMPATIBLE RESPONSE ---------------------------------
     prompt_tokens = sum(len(m.content.split()) for m in sanitized_messages)
     completion_tokens = len(clean_output.split())
 
@@ -400,10 +356,6 @@ async def chat_completions(req: ChatCompletionRequest) -> JSONResponse:
 
     return JSONResponse(status_code=200, content=response_payload.model_dump())
 
-
-# ============================================================================
-# ENTRYPOINT
-# ============================================================================
 
 if __name__ == "__main__":
     import uvicorn
