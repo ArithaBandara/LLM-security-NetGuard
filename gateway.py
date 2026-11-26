@@ -1,22 +1,3 @@
-"""
-gateway.py
-==========
-Runtime LLM Application Firewall & Governance Gateway
-
-An OpenAI-compatible reverse proxy that sits in front of a local Ollama
-model (default: llama3.2). Every request is scanned for prompt-injection /
-jailbreak attempts and leaked secrets before it reaches the model, and every
-response is scanned again before it goes back to the caller.
-
-Point any OpenAI-client-compatible app at this server
-(base_url=http://localhost:8000/v1) and it works as a drop-in proxy.
-
-Run it with:
-    python gateway.py
-or:
-    uvicorn gateway:app --reload --port 8000
-"""
-
 from __future__ import annotations
 
 import re
@@ -92,8 +73,7 @@ INJECTION_PATTERNS: List[re.Pattern] = [
 
 
 def detect_injection(text: str) -> Optional[str]:
-    """Return the matched pattern (as a string) if text looks like a
-    prompt-injection / jailbreak attempt, otherwise None."""
+    """pattern matched mean prompt-injection or jailbreak attempt, otherwise None."""
     for pattern in INJECTION_PATTERNS:
         if pattern.search(text):
             return pattern.pattern
@@ -122,10 +102,7 @@ SECRET_PATTERNS: Dict[str, re.Pattern] = {
 
 
 def scrub_secrets(text: str) -> Tuple[str, List[str]]:
-    """Redact any recognized secret/PII patterns in text.
-
-    Returns (sanitized_text, list_of_categories_found).
-    """
+    #remove any recognized secret/PII patterns in text
     found: List[str] = []
     sanitized = text
     for category, pattern in SECRET_PATTERNS.items():
@@ -138,8 +115,6 @@ def scrub_secrets(text: str) -> Tuple[str, List[str]]:
 def detect_repetition(
     text: str, chunk_size: int = 40, min_repeats: int = 3
 ) -> bool:
-    """Heuristic check for degenerate repeated output — a common local-model
-    failure mode where generation gets stuck looping the same text."""
     if len(text) < chunk_size * min_repeats:
         return False
     chunk = text[:chunk_size]
@@ -147,13 +122,7 @@ def detect_repetition(
 
 
 def check_toxicity(text: str) -> bool:
-    """Placeholder heuristic toxicity gate.
-
-    In production, swap this out for a real moderation call — e.g. OpenAI's
-    /v1/moderations endpoint, Google's Perspective API, or a local
-    classifier such as Detoxify. The function signature (str -> bool) is
-    the integration point, so callers below never need to change.
-    """
+    #swap this out to OpenAI's /v1/moderations endpoint
     lowered = text.lower()
     flagged_phrases = [
         "kill yourself",
@@ -198,7 +167,7 @@ class ChatCompletionResponse(BaseModel):
 
 
 def safety_violation_response(category: str, detail: str) -> JSONResponse:
-    """Build an OpenAI-style structured error body for a blocked request."""
+    #OpenAI-style structured error body for a blocked request
     payload = {
         "error": {
             "message": "Request blocked by input guardrail.",
@@ -220,10 +189,8 @@ app = FastAPI(
     version="1.0.0",
 )
 
-
 @app.get("/health")
 async def health_check() -> Dict[str, str]:
-    """Simple liveness/readiness probe."""
     return {"status": "ok", "upstream": OLLAMA_URL, "model": OLLAMA_MODEL}
 
 
